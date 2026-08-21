@@ -160,7 +160,7 @@ function CloseIcon() {
   );
 }
 
-function NewDonorModal({ onClose, onConfirm, loading }) {
+function NewDonorModal({ onClose, onConfirm, loading, error }) {
   return (
     <div
       onClick={onClose}
@@ -205,6 +205,21 @@ function NewDonorModal({ onClose, onConfirm, loading }) {
         }}>
           By creating a new donor, a new D-number will be created automatically with today's date.
         </p>
+
+        {/* Error */}
+        {error && (
+          <p
+            role="alert"
+            style={{
+              fontFamily: "'Inter', sans-serif",
+              fontSize: 14, fontWeight: 500, color: '#DC0000',
+              margin: '-16px 0 24px', textAlign: 'center',
+              maxWidth: 395,
+            }}
+          >
+            ⚠ {error}
+          </p>
+        )}
 
         {/* Buttons */}
         <div style={{ display: 'flex', gap: 21, justifyContent: 'center' }}>
@@ -475,6 +490,7 @@ export default function WarehouseScreen() {
   const [donors, setDonors] = useState([]);
   const [loadingDonors, setLoadingDonors] = useState(true);
   const [creatingDonor, setCreatingDonor] = useState(false);
+  const [createDonorError, setCreateDonorError] = useState(null);
 
   useEffect(() => {
     supabase
@@ -500,6 +516,7 @@ export default function WarehouseScreen() {
 
   const handleCreateDonor = async () => {
     setCreatingDonor(true);
+    setCreateDonorError(null);
     const donationNumber = String(Math.floor(10000 + Math.random() * 90000));
     const { data, error } = await supabase
       .from('donors')
@@ -507,10 +524,12 @@ export default function WarehouseScreen() {
       .select()
       .single();
     setCreatingDonor(false);
-    setShowNewDonorModal(false);
-    if (!error && data) {
-      navigate('/donor/new', { state: { donorId: data.id, donationNumber: data.donation_number } });
+    if (error || !data) {
+      setCreateDonorError("Couldn't create a new day. Check your connection and try again.");
+      return;
     }
+    setShowNewDonorModal(false);
+    navigate('/donor/new', { state: { donorId: data.id, donationNumber: data.donation_number } });
   };
 
   const filtered = donors.filter(d => {
@@ -564,9 +583,10 @@ export default function WarehouseScreen() {
       {showQrModal && <ScanQrModal onClose={() => setShowQrModal(false)} />}
       {showNewDonorModal && (
         <NewDonorModal
-          onClose={() => setShowNewDonorModal(false)}
+          onClose={() => { setShowNewDonorModal(false); setCreateDonorError(null); }}
           onConfirm={handleCreateDonor}
           loading={creatingDonor}
+          error={createDonorError}
         />
       )}
 
