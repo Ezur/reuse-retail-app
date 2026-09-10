@@ -3,7 +3,22 @@ import { createClient } from '@supabase/supabase-js';
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+/**
+ * True only when real credentials are present. Every Supabase-backed helper
+ * checks this first and skips straight to its local/mock fallback when it's
+ * false — so the prototype (running with no .env, no network, or a paused
+ * Supabase project) never depends on reaching the database to be usable.
+ */
+export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+
+// createClient() throws synchronously if the URL is missing/invalid, which
+// would crash the whole app at import time. Fall back to harmless placeholder
+// values so construction always succeeds — isSupabaseConfigured gates every
+// actual use of this client.
+export const supabase = createClient(
+  SUPABASE_URL || 'https://placeholder.supabase.co',
+  SUPABASE_ANON_KEY || 'placeholder-anon-key',
+);
 
 /**
  * Upload an item's photos to the `item-photos` storage bucket and return the
@@ -11,19 +26,23 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
  *
  * photos: [{ file: File | null, url: string }] — entries with file: null are
  * existing saved photos and are kept as-is; entries with a File are uploaded.
- * Upload failures are skipped so saving never blocks on a bad network.
+ * Upload failures (including no Supabase/no network) are skipped per-photo so
+ * saving never blocks or throws — already-saved URLs still come back.
  */
 export async function uploadItemPhotos(itemId, photos) {
   const urls = [];
   for (const [i, p] of photos.entries()) {
     if (!p.file) { urls.push(p.url); continue; }
-    const ext = (p.file.name.split('.').pop() || 'jpg').toLowerCase();
-    const path = `${itemId}/${Date.now()}-${i}.${ext}`;
-    const { error } = await supabase.storage.from('item-photos').upload(path, p.file, { contentType: p.file.type });
-    if (!error) {
-      const { data } = supabase.storage.from('item-photos').getPublicUrl(path);
-      if (data?.publicUrl) urls.push(data.publicUrl);
-    }
+    if (!isSupabaseConfigured) continue; // nothing to upload to — skip, keep local preview only
+    try {
+      const ext = (p.file.name.split('.').pop() || 'jpg').toLowerCase();
+      const path = `${itemId}/${Date.now()}-${i}.${ext}`;
+      const { error } = await supabase.storage.from('item-photos').upload(path, p.file, { contentType: p.file.type });
+      if (!error) {
+        const { data } = supabase.storage.from('item-photos').getPublicUrl(path);
+        if (data?.publicUrl) urls.push(data.publicUrl);
+      }
+    } catch { /* network unreachable — skip this photo, keep going */ }
   }
   return urls;
 }
@@ -82,8 +101,15 @@ function toDonorRow(d) {
   };
 }
 
+function localDonorsSortedDesc() {
+  return [...loadLocalDonors()].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+}
+
 /** Fetches donors from Supabase, falling back to the local mock store on failure. */
 export async function fetchDonors() {
+  if (!isSupabaseConfigured) {
+    return { data: localDonorsSortedDesc().map(toDonorRow), mocked: true };
+  }
   try {
     const { data, error } = await supabase
       .from('donors')
@@ -92,13 +118,15 @@ export async function fetchDonors() {
     if (error) throw error;
     return { data, mocked: false };
   } catch {
-    const local = [...loadLocalDonors()].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    return { data: local.map(toDonorRow), mocked: true };
+    return { data: localDonorsSortedDesc().map(toDonorRow), mocked: true };
   }
 }
 
 /** Creates a donor in Supabase, falling back to the local mock store on failure. */
 export async function createDonor(donationNumber) {
+  if (!isSupabaseConfigured) {
+    return createLocalDonor(donationNumber);
+  }
   try {
     const { data, error } = await supabase
       .from('donors')
@@ -108,17 +136,21 @@ export async function createDonor(donationNumber) {
     if (error) throw error;
     return { data, mocked: false };
   } catch {
-    const newDonor = {
-      id: `local-${Date.now()}`,
-      name: 'Anonymous',
-      donation_number: donationNumber,
-      type: 'Drop Off',
-      status: 'Scheduled',
-      items_count: 0,
-      created_at: new Date().toISOString(),
-      is_org: false,
-    };
-    saveLocalDonors([newDonor, ...loadLocalDonors()]);
-    return { data: toDonorRow(newDonor), mocked: true };
+    return createLocalDonor(donationNumber);
   }
+}
+
+function createLocalDonor(donationNumber) {
+  const newDonor = {
+    id: `local-${Date.now()}`,
+    name: 'Anonymous',
+    donation_number: donationNumber,
+    type: 'Drop Off',
+    status: 'Scheduled',
+    items_count: 0,
+    created_at: new Date().toISOString(),
+    is_org: false,
+  };
+  saveLocalDonors([newDonor, ...loadLocalDonors()]);
+  return { data: toDonorRow(newDonor), mocked: true };
 }

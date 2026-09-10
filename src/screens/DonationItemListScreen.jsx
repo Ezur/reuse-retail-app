@@ -9,7 +9,7 @@ import BackButton from '../components/BackButton';
 import SortModal from '../components/SortModal';
 import FilterModal from '../components/FilterModal';
 import NewItemFlow from '../components/NewItemFlow';
-import { supabase } from '../lib/supabase';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 const ITEM_SORT_OPTIONS = [
   { label: 'Item Name', field: 'name' },
@@ -360,9 +360,12 @@ export default function DonationItemListScreen() {
   const [page, setPage] = useState(1);
 
   useEffect(() => {
-    // Only fetch from Supabase if id looks like a UUID (real donor)
+    // Only fetch from Supabase if id looks like a UUID (real donor) and a
+    // database is actually configured/reachable — otherwise use mock items,
+    // and always clear the loading state even if the request fails outright
+    // (e.g. no network), so the screen never spins forever.
     const isUuid = /^[0-9a-f-]{36}$/.test(id);
-    if (!isUuid) {
+    if (!isUuid || !isSupabaseConfigured) {
       setDonorItems(ITEMS.slice(0, donor.items ?? ITEMS.length));
       setLoadingItems(false);
       return;
@@ -386,7 +389,15 @@ export default function DonationItemListScreen() {
             photos: item.photos ?? [],
             created: new Date(item.created_at).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }),
           })));
+        } else {
+          setDonorItems(ITEMS.slice(0, donor.items ?? ITEMS.length));
         }
+        setLoadingItems(false);
+      })
+      .catch(() => {
+        // Network unreachable, project paused, etc. — fall back to mock items
+        // rather than leaving the screen stuck on its loading state.
+        setDonorItems(ITEMS.slice(0, donor.items ?? ITEMS.length));
         setLoadingItems(false);
       });
   }, [id]);
