@@ -8,7 +8,7 @@ import AnonymousDonorAvatar from '../assets/AnonymousDonorAvatar.svg';
 import UserMenu from '../components/UserMenu';
 import BackButton from '../components/BackButton';
 import NewItemFlow from '../components/NewItemFlow';
-import { supabase, uploadItemPhotos } from '../lib/supabase';
+import { supabase, uploadItemPhotos, isSupabaseConfigured } from '../lib/supabase';
 import { Toast, useToast } from '../components/Toast';
 
 const CATEGORY_MAP = {
@@ -533,20 +533,29 @@ export default function InventoryFormScreen() {
   const handlePrint = async () => {
     setPrintState('printing');
 
-    // Save item to Supabase (non-blocking on error for prototype)
-    const payload = {
-      donor_id: id !== 'new' ? id : null,
-      name: itemName,
-      category: category?.code ?? null,
-      subcategory: subcategory ?? null,
-      condition: condition || null,
-      price: price !== '' ? Number(price) : null,
-      qty: qty !== '' ? Number(qty) : 1,
-    };
-    const { data: inserted } = await supabase.from('items').insert(payload).select('id').single();
-    if (inserted?.id && photos.length > 0) {
-      const urls = await uploadItemPhotos(inserted.id, photos);
-      if (urls.length) await supabase.from('items').update({ photos: urls }).eq('id', inserted.id);
+    // Save item to Supabase when configured/reachable — this is the primary
+    // action of the intake flow, so a failed or absent database must never
+    // block the print/label flow itself, just skip persistence.
+    if (isSupabaseConfigured) {
+      try {
+        const payload = {
+          donor_id: id !== 'new' ? id : null,
+          name: itemName,
+          category: category?.code ?? null,
+          subcategory: subcategory ?? null,
+          condition: condition || null,
+          price: price !== '' ? Number(price) : null,
+          qty: qty !== '' ? Number(qty) : 1,
+        };
+        const { data: inserted } = await supabase.from('items').insert(payload).select('id').single();
+        if (inserted?.id && photos.length > 0) {
+          const urls = await uploadItemPhotos(inserted.id, photos);
+          if (urls.length) await supabase.from('items').update({ photos: urls }).eq('id', inserted.id);
+        }
+      } catch {
+        // Network unreachable, project paused, etc. — proceed with the
+        // print/save flow anyway; nothing was persisted to the database.
+      }
     }
 
     const t1 = setTimeout(() => setPrintState('done'), 2000);
@@ -573,16 +582,22 @@ export default function InventoryFormScreen() {
   const markSaved = () => { initialSnapshot.current = formSnapshot; };
 
   // Manage-mode Save: persist new photos to Supabase Storage under this item.
-  // Mock items (non-UUID ids) skip the network calls.
+  // Mock items (non-UUID ids) and an unconfigured/unreachable database both
+  // skip the network calls — the toast still confirms the save either way.
   const handleManageSave = async () => {
     markSaved();
     showToast('Item saved successfully', 'manage');
     const itemId = existingItem?.id;
-    if (/^[0-9a-f-]{36}$/.test(String(itemId ?? '')) && photos.some(p => p.file)) {
-      const urls = await uploadItemPhotos(itemId, photos);
-      if (urls.length) {
-        await supabase.from('items').update({ photos: urls }).eq('id', itemId);
-        setPhotos(urls.map(url => ({ file: null, url })));
+    if (isSupabaseConfigured && /^[0-9a-f-]{36}$/.test(String(itemId ?? '')) && photos.some(p => p.file)) {
+      try {
+        const urls = await uploadItemPhotos(itemId, photos);
+        if (urls.length) {
+          await supabase.from('items').update({ photos: urls }).eq('id', itemId);
+          setPhotos(urls.map(url => ({ file: null, url })));
+        }
+      } catch {
+        // Network unreachable — the local photo previews stay as-is; the
+        // item's other edits (already local state) are unaffected.
       }
     }
   };

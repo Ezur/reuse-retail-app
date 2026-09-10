@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLayout } from '../hooks/useLayout';
-import { supabase } from '../lib/supabase';
+import { fetchDonors, createDonor } from '../lib/supabase';
 
 import CJ_LOGO from '../assets/construction_junction_logo_white.svg';
 import UserMenu from '../components/UserMenu';
@@ -20,38 +20,7 @@ const DONOR_SORT_OPTIONS = [
   { label: 'Created', field: 'date' },
 ];
 
-// ── Mock data ─────────────────────────────────────────────────────────────────
-
-const DONORS = [
-  { id: '1',  name: 'LaMay Property Development', donorNumber: '96986',  type: 'Pick Up',  status: 'Scheduled', items: 0,  date: '07/03/2026', isOrg: true  },
-  { id: '2',  name: 'Anonymous',                   donorNumber: '041156', type: 'Drop Off', status: 'Completed', items: 6,  date: '06/31/2026', isOrg: false },
-  { id: '3',  name: 'John Williams',               donorNumber: '088842', type: 'Pick Up',  status: 'Scheduled', items: 4,  date: '06/27/2026', isOrg: false },
-  { id: '4',  name: 'Anonymous',                   donorNumber: '041157', type: 'Drop Off', status: 'Completed', items: 3,  date: '06/25/2026', isOrg: false },
-  { id: '5',  name: 'Pittsburgh Plate Glass',      donorNumber: '072341', type: 'Pick Up',  status: 'Scheduled', items: 12, date: '06/24/2026', isOrg: true  },
-  { id: '6',  name: 'Sandra Kowalski',             donorNumber: '055209', type: 'Drop Off', status: 'Completed', items: 2,  date: '06/22/2026', isOrg: false },
-  { id: '7',  name: 'Allegheny County Housing',    donorNumber: '031874', type: 'Pick Up',  status: 'Scheduled', items: 8,  date: '06/20/2026', isOrg: true  },
-  { id: '8',  name: 'Anonymous',                   donorNumber: '041158', type: 'Drop Off', status: 'Completed', items: 1,  date: '06/18/2026', isOrg: false },
-  { id: '9',  name: 'Bridges Community Church',    donorNumber: '019203', type: 'Pick Up',  status: 'Scheduled', items: 5,  date: '06/15/2026', isOrg: true  },
-  { id: '10', name: 'Marcus Reeves',               donorNumber: '062990', type: 'Drop Off', status: 'Completed', items: 7,  date: '06/12/2026', isOrg: false },
-  { id: '11', name: 'Three Rivers Realty',         donorNumber: '047201', type: 'Pick Up',  status: 'Scheduled', items: 9,  date: '06/10/2026', isOrg: true  },
-  { id: '12', name: 'Anonymous',                   donorNumber: '041159', type: 'Drop Off', status: 'Completed', items: 2,  date: '06/08/2026', isOrg: false },
-  { id: '13', name: 'Carlow University',           donorNumber: '033810', type: 'Pick Up',  status: 'Scheduled', items: 15, date: '06/05/2026', isOrg: true  },
-  { id: '14', name: 'Patricia Nguyen',             donorNumber: '071540', type: 'Drop Off', status: 'Completed', items: 4,  date: '06/03/2026', isOrg: false },
-  { id: '15', name: 'Anonymous',                   donorNumber: '041160', type: 'Drop Off', status: 'Completed', items: 0,  date: '06/01/2026', isOrg: false },
-  { id: '16', name: 'Habitat for Humanity PGH',   donorNumber: '029443', type: 'Pick Up',  status: 'Scheduled', items: 22, date: '05/30/2026', isOrg: true  },
-  { id: '17', name: 'Derek Osei',                  donorNumber: '058872', type: 'Drop Off', status: 'Completed', items: 3,  date: '05/28/2026', isOrg: false },
-  { id: '18', name: 'East End Cooperative',        donorNumber: '044901', type: 'Pick Up',  status: 'Scheduled', items: 6,  date: '05/25/2026', isOrg: true  },
-  { id: '19', name: 'Anonymous',                   donorNumber: '041161', type: 'Drop Off', status: 'Completed', items: 1,  date: '05/22/2026', isOrg: false },
-  { id: '20', name: 'Calvary Episcopal Church',    donorNumber: '016723', type: 'Pick Up',  status: 'Completed', items: 11, date: '05/20/2026', isOrg: true  },
-  { id: '21', name: 'Maria Vasquez',               donorNumber: '063318', type: 'Drop Off', status: 'Completed', items: 2,  date: '05/18/2026', isOrg: false },
-  { id: '22', name: 'Anonymous',                   donorNumber: '041162', type: 'Drop Off', status: 'Completed', items: 5,  date: '05/15/2026', isOrg: false },
-  { id: '23', name: 'Steel City Renovations',      donorNumber: '052190', type: 'Pick Up',  status: 'Scheduled', items: 18, date: '05/12/2026', isOrg: true  },
-  { id: '24', name: 'Thomas Park',                 donorNumber: '079004', type: 'Drop Off', status: 'Completed', items: 3,  date: '05/10/2026', isOrg: false },
-  { id: '25', name: 'Anonymous',                   donorNumber: '041163', type: 'Drop Off', status: 'Completed', items: 0,  date: '05/08/2026', isOrg: false },
-];
-
 const ROWS_PER_PAGE = 20;
-const RECENT_DONORS = DONORS.slice(0, 4);
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
 
@@ -493,36 +462,28 @@ export default function WarehouseScreen() {
   const [createDonorError, setCreateDonorError] = useState(null);
 
   useEffect(() => {
-    supabase
-      .from('donors')
-      .select('*, items(count)')
-      .order('created_at', { ascending: false })
-      .then(({ data, error }) => {
-        if (!error && data?.length) {
-          setDonors(data.map(d => ({
-            id: d.id,
-            name: d.name || 'Anonymous',
-            donorNumber: d.donation_number,
-            type: d.type || 'Drop Off',
-            status: d.status || 'Scheduled',
-            items: d.items?.[0]?.count ?? 0,
-            date: new Date(d.created_at).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }),
-            isOrg: d.is_org ?? false,
-          })));
-        }
-        setLoadingDonors(false);
-      });
+    fetchDonors().then(({ data }) => {
+      if (data?.length) {
+        setDonors(data.map(d => ({
+          id: d.id,
+          name: d.name || 'Anonymous',
+          donorNumber: d.donation_number,
+          type: d.type || 'Drop Off',
+          status: d.status || 'Scheduled',
+          items: d.items?.[0]?.count ?? 0,
+          date: new Date(d.created_at).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }),
+          isOrg: d.is_org ?? false,
+        })));
+      }
+      setLoadingDonors(false);
+    });
   }, []);
 
   const handleCreateDonor = async () => {
     setCreatingDonor(true);
     setCreateDonorError(null);
     const donationNumber = String(Math.floor(10000 + Math.random() * 90000));
-    const { data, error } = await supabase
-      .from('donors')
-      .insert({ donation_number: donationNumber, type: 'Drop Off' })
-      .select()
-      .single();
+    const { data, error } = await createDonor(donationNumber);
     setCreatingDonor(false);
     if (error || !data) {
       setCreateDonorError("Couldn't create a new day. Check your connection and try again.");
